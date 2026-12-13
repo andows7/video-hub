@@ -1,6 +1,6 @@
-# Video Hub：10 GiB 短视频分片上传
+# Video Hub：短视频内容管理中台
 
-这是一个可运行的 Spring Boot 3 面试示例，覆盖“大文件分片上传 → RabbitMQ 转码 → 内容审核 → 状态回写 → 分类树缓存 → 统计预计算”的完整链路。技术栈为 MySQL + MyBatis-Plus + Redis + MinIO + RabbitMQ。
+Video Hub 提供浏览器工作台，以及基于 Spring Boot 3、MySQL、MyBatis-Plus、Redis、MinIO/S3 和 RabbitMQ 的后端接口。工作台可演示上传和审核流程；实际的对象存储上传通过后端 API 完成。两者的区别见[功能边界](#功能边界)。
 
 ## 包结构
 
@@ -17,46 +17,61 @@ com.example.videohub
 └── util         流式 MD5 工具
 ```
 
-建表脚本位于 `src/main/resources/db/schema.sql`。除题目要求的两张上传表外，还包含合并成功后的 `video` 资产表。
+建表脚本位于 `src/main/resources/db/schema.sql`。除上传任务表和分片记录表外，还包含合并成功后的 `video` 资产表。
 
-## 启动
+## 项目启动
 
-要求 JDK 17、Maven 3.9+、Docker Compose。
+前置条件：JDK 17 或更高版本、Maven 3.9+、Docker 与 Docker Compose。先启动 Docker Desktop 或 Docker Engine，然后在项目根目录执行：
 
-```bash
-docker compose up -d
-mvn -DskipTests package
-java -jar target/video-hub-1.0.0.jar
-```
+1. **启动依赖**。等待 MySQL、Redis、RabbitMQ 和 MinIO/S3 兼容对象存储进入 healthy 状态：
 
-推荐使用上面的 fat JAR 启动方式。部分 Windows Maven 配置把本地仓库放在包含中文字符的路径下，
-`mvn spring-boot:run` 可能错误组装运行时 classpath；打包后的 Spring Boot JAR 已包含全部依赖，
-不受本地仓库路径影响。
+   ```powershell
+   docker compose up -d
+   docker compose ps
+   ```
 
-本项目默认把容器 MySQL 的 `3306` 映射到宿主机 `3307`，避免与本机已有 MySQL 冲突；
-Spring Boot 默认连接 `localhost:3307/video_hub`。需要其他端口时设置 `MYSQL_PORT`，并通过
-`MYSQL_URL` 同步覆盖应用连接串。
+2. **打包并启动后端**。若 Windows 上已有后端在运行，先在原窗口按 Ctrl+C，再重新打包，避免 JAR 被占用：
 
-如果 Docker 配置了第三方 registry mirror 并出现 403，请先在 Docker Desktop → Settings → Docker Engine
-删除失效或限制地区的镜像源（例如 `docker.1panel.live`），Apply & Restart 后重试。`minio/minio`
-已经从 Docker Hub 下架，因此 Compose 默认使用维护中的 MinIO/S3 兼容分支
-`pgsty/silo:RELEASE.2026-11-09T00-00-00Z`。四个镜像都可用环境变量覆盖，例如：
+   ```powershell
+   mvn -DskipTests package
+   java -jar target/video-hub-1.0.0.jar
+   ```
 
-```powershell
-$env:MYSQL_IMAGE = "your-registry.example.com/library/mysql:8.4"
-$env:RABBITMQ_IMAGE = "your-registry.example.com/library/rabbitmq:3.13-management-alpine"
-$env:REDIS_IMAGE = "redis:7"
-$env:OBJECT_STORAGE_IMAGE = "your-registry.example.com/pgsty/silo:RELEASE.2026-11-09T00-00-00Z"
-docker compose up -d
-```
+3. **打开工作台**：[http://localhost:8080/](http://localhost:8080/)。可用以下命令检查两个页面读取接口：
 
-MinIO 控制台为 <http://localhost:9001>，默认账号和密码均为 `minioadmin`；RabbitMQ 控制台为 <http://localhost:15672>，默认账号和密码均为 `guest`。应用启动时自动创建 bucket、交换机、队列和绑定。
+   ```powershell
+   curl.exe http://localhost:8080/api/category/tree
+   curl.exe http://localhost:8080/api/stats/overview
+   ```
 
-如果 MySQL Docker volume 是旧版本创建的，初始化 SQL 不会自动重跑，需要手工执行 `src/main/resources/db/schema.sql` 中新增的表和字段。
+默认端口：MySQL `3307`、Redis `6379`、RabbitMQ `5672`（[管理台](http://localhost:15672/)）、对象存储 `9000`（[管理台](http://localhost:9001/)）。Compose 使用 Silo 作为 MinIO/S3 兼容对象存储。默认账号仅供本地开发；应用启动时会初始化 bucket 与 RabbitMQ 拓扑。
+
+- MySQL 宿主端口冲突时，调整 `MYSQL_PORT`，并同步设置应用的 `MYSQL_URL`。首次创建 MySQL 数据卷时会执行 `src/main/resources/db/schema.sql`；已有数据卷不会自动重跑该脚本。
+- 依赖启动失败时，先用 `docker compose logs --tail=100` 排查。镜像拉取出现镜像源 403 时，检查 Docker 的镜像加速器配置；可用 `MYSQL_IMAGE`、`REDIS_IMAGE`、`RABBITMQ_IMAGE` 和 `OBJECT_STORAGE_IMAGE` 覆盖镜像。
+- 停止后端用 Ctrl+C；停止依赖用 `docker compose down`，保留数据卷。运行测试用 `mvn test`。
+
+## 工作台操作流程
+
+1. **选择视频**：点击「选择本地视频」或拖入文件。页面展示文件名、大小和格式校验结果；空文件、超过 10 GiB 或格式不符合要求时会提示。
+2. **上传与续传**：从下拉框选择分类，点击「开始上传」。页面按 5 MiB 计算模拟分片，并显示进度、分片数、速率与剩余时间。点击「暂停」保留当前页面进度，「继续」恢复，也可点击「取消」。
+3. **追踪任务**：开始上传后，任务列表会显示生成的演示 videoId、文件名、状态和进度。任务依次经过上传、合并、转码和审核。上传结束后可等待自动流转，或在处理阶段点「推进」；也可点「失败」再点「重试」体验异常流程。
+4. **管理分类**：展开或收起分类树；输入名称并选择上级即可新增一级或二级分类。行内可重命名或删除，删除带子节点的分类时会提示确认。分类变更会同步到上传下拉框。
+5. **查看概览**：分片模拟完成时上传量增加，审核完成时通过量增加。分类总数随分类操作变化，分类分布图会累计本次页面操作。
+
+## 功能边界
+
+| 功能 | 工作台行为 | 后端行为 |
+| --- | --- | --- |
+| 分片上传、断点续传、合并 | 前端计时器模拟；视频文件不会传到服务器，暂停进度只在当前页面保留 | 上传 API 接收并校验分片，保存到对象存储；MySQL 记录分片状态并支持续传和合并 |
+| 任务跟踪、失败和重试 | 页面内生成 videoId 并模拟状态，不查询或修改 RabbitMQ 任务 | RabbitMQ、Outbox、状态持久化与重试接入真实基础设施；转码和审核处理器仍为模拟实现，没有调用真实编解码或审核服务 |
+| 分类管理 | 优先通过 `GET /api/category/tree` 读取；增删改只影响页面内存 | 分类写接口会更新 MySQL 并使 Redis 分类缓存失效 |
+| 数据概览 | 用 `GET /api/stats/overview` 初始化，叠加本次页面演示计数 | 后端根据 MySQL 数据聚合并缓存，不计入工作台模拟任务 |
+
+初始化请求失败时，页面用对应的内置数据继续运行，并显示「使用演示数据」。即使显示「服务连接正常」，上传、任务流转和分类写操作也仍是模拟。刷新页面后，这些演示操作会重置，不会写入 MySQL、对象存储或 RabbitMQ。
 
 ## 接口示例
 
-初始化（完整文件 MD5 由前端在 Web Worker 中分块计算）：
+初始化（调用方需计算完整文件的 MD5；以下示例中的中文占位值需替换）：
 
 ```bash
 curl -X POST http://localhost:8080/api/upload/init \
@@ -89,18 +104,6 @@ curl -X POST http://localhost:8080/api/upload/complete \
 - MinIO/S3 multipart ETag 通常不是完整文件 MD5。若业务必须证明完整文件哈希一致，应在后台异步流式读取合并对象计算 MD5/SHA-256，避免让同步 complete 请求占用连接数分钟。
 - 同一分片对象 key 包含 `partNumber + chunkMd5`，DB 用 `(upload_id, part_number)` 唯一键 upsert。并发上传不同版本时，DB 选中的 object key 与 MD5 始终成对。
 - `complete` 用 MySQL 条件更新 `UPLOADING -> MERGING` 抢占执行权；外部 compose 不持有数据库事务，最终 `video + task` 在短事务内一起提交。
-
-## 面试官常见追问与标准回答
-
-1. **分片上传中途服务重启怎么办？** 任务和分片状态都已落 MySQL，MinIO 临时对象也独立于应用进程。前端用原文件 MD5 重新调用 init，后端找回同一 `uploadId` 和已传列表，仅上传差集。Redis 只是缓存，重启或丢数据时从 DB 回填。
-
-2. **MinIO 合并 10 GiB 会不会超时？** `composeObject` 是对象存储内部的服务端 copy，不经过应用下载再上传，但仍可能受对象存储负载、SDK、网关和客户端超时影响。演示版同步返回；生产建议 complete 返回 `202 + jobId`，由 MQ/后台任务合并，前端轮询状态，并把 compose 设计成可重试。
-
-3. **如何保证分片顺序？** 不相信请求到达顺序。DB 按 `part_number` 排序，complete 强制检查序号必须严格为 `1..totalParts`，再按这个列表构造 `ComposeSource`。MinIO 按 sources 的列表顺序拼接。
-
-4. **为什么不只用 Redis 记录分片？** Redis 可能重启、淘汰或发生主从切换，不能单独承担上传事实。MySQL 唯一键提供持久化与幂等，Redis 仅降低热点状态查询压力。Redis 故障时系统应降级到 DB，而不是让 10 GiB 上传前功尽弃。
-
-5. **如何把成功率做到 99%+？** 分片缩小失败重传范围；前后端都有界并发；对可重试网络错误指数退避；接口和 complete 幂等；状态持久化支持跨进程续传；监控分片失败率、compose 延迟、临时对象积压，并用定时任务加 MinIO lifecycle 双重清理。进一步可使用预签名 URL 让客户端直传 MinIO，减轻应用带宽瓶颈。
 
 ## 生产化补充
 
@@ -143,14 +146,6 @@ curl http://localhost:8080/api/video/task/status/{videoId}
 
 并发初始配置为 16、最大 64、prefetch 20。模拟服务单次 10ms，理论单机 16 并发可超过 1000 QPS，但真实容量必须以转码服务 RT、CPU、Rabbit 节点、DB 池和 P99 压测为准。同一视频只有上一阶段成功后才创建下一阶段 Outbox，保证阶段顺序；RabbitMQ 多消费者不保证所有视频的全局完成顺序。若要求全局严格顺序，只能单队列单消费者、prefetch=1，会牺牲吞吐。
 
-### RabbitMQ 面试追问
-
-1. **消息积压怎么处理？** 先看 publish rate、deliver/ack rate 和 unacked 数，区分消费者变慢还是流量突增；横向扩消费者、优化慢依赖、提高分区/队列数，必要时降级非核心任务。不能只盲目提高 prefetch，否则大量消息压在消费者内存且故障重投范围变大。
-2. **消费顺序如何保证？** 单队列只保证投递顺序，多消费者不能保证完成顺序。本设计保证的是单视频阶段顺序，由状态机和“完成转码后才发审核”实现。严格全局顺序需单消费者；高吞吐下通常按 videoId 分片，每个分片内有序。
-3. **RabbitMQ 与 Kafka 如何选？** RabbitMQ 擅长低延迟任务路由、ACK、灵活交换机和短期重试；Kafka 擅长超高吞吐、长时间保留、回放和流处理。转码任务需要细粒度 ACK/DLX，选 RabbitMQ；行为日志和可回放事件流更适合 Kafka。
-4. **如何监控消费延迟？** 消息带 createdAt 或通过 Outbox created_at 计算端到端延迟，监控 ready/unacked、最老消息年龄、publish-confirm 延迟、消费 RT、重试率、DLQ 数量，并按 P95/P99 和积压增长率告警。
-5. **confirm、持久化和 ACK 是否就绝对不丢？** 还要解决 DB/MQ 双写窗口，所以使用事务 Outbox。普通经典队列 DLX 转发本身也可能失败；高可靠集群可使用 quorum queue 和 at-least-once dead-lettering，同时消费者必须接受至少一次投递并保持幂等。
-
 ## Redis 分类树
 
 接口：
@@ -163,7 +158,7 @@ curl -X POST http://localhost:8080/api/category \
 ```
 
 - 热路径读取 `category:tree`，一次 Redis GET 返回整棵树；`category:children:{parentId}` 为局部菜单扩展预先生成。
-- 回源不是逐节点查询，而是一次查出启用节点后在 JVM 中 O(n) 组树。代码仍保留递归 SQL 版本，用于现场解释 N+1。
+- 回源不是逐节点查询，而是一次查出启用节点后在 JVM 中 O(n) 组树。
 - 空树 `[]` 同样缓存以防穿透；互斥锁防击穿；TTL 为 6 小时加 0~30 分钟随机抖动，降低雪崩概率。
 - 增删改先删缓存，事务提交后再次删除并发布失效消息，500ms 后延迟双删，覆盖并发读回填旧值的窗口。MySQL 始终是事实源。
 - 整树 JSON 选择 String 是因为读取场景总是完整菜单，一次 GET、序列化简单；Hash 更适合频繁局部更新单节点，但读取整树要 HGETALL 后重新组装，且难以原子切换整棵树。树非常大时可按一级分类拆 key，或 Hash 存扁平节点并在本地组装。
@@ -173,21 +168,3 @@ curl -X POST http://localhost:8080/api/category \
 `GET /api/stats/overview` 返回当天上传量、当天审核通过量和分类分布。每小时聚合 MySQL，并把总览写入 `stats:overview:{date}` Hash、分类分布写入 `stats:category:{date}` ZSet；同时重算昨天的数据以吸收迟到审核。
 
 预计算让每个请求不再执行 `COUNT/GROUP BY`，代价是最多约 1 小时延迟。Redis 失败时接口降级为实时 DB 聚合；定时任务失败会记录错误并在下一小时自动重算。生产环境应增加连续失败告警和指定日期的手工补算接口。
-
-### Redis 与预计算面试追问
-
-1. **缓存与 DB 一致性怎么保证？** DB 是事实源；写操作使用 Cache Aside，事务提交后失效并延迟双删，再通过发布订阅通知其他实例。它保证最终一致而非强一致；强一致场景应直接读 DB 或引入版本号/CDC。
-2. **分类树很大怎么办？** 先压缩字段和测序列化成本，再按一级分类拆 key、分页/懒加载子树；超大树可用 Hash 存扁平节点并在应用本地缓存组装结果，更新时按版本整体切换。
-3. **Redis 内存不足如何淘汰？** 业务缓存可配置 `allkeys-lfu` 或 `volatile-ttl`，但幂等 DONE key 和关键状态不应与易淘汰缓存混用，最好分 Redis 集群；同时限制 value 大小、设置 TTL、监控 used_memory 和 eviction。
-4. **预计算任务失败如何补偿？** 任务本身幂等，下一周期覆盖重算；监控 `calculatedAt` 新鲜度并告警，提供按日期补算接口。大数据量时用调度平台记录执行实例、分片计算并支持失败分片重跑。
-5. **为什么不每次实时聚合？** 随数据量增长，COUNT/GROUP BY 会扫描大量行、竞争数据库资源，报表流量还会放大成本。预计算把成本从“请求数 × 聚合成本”降为“固定周期一次”，换取明确、可接受的数据新鲜度。
-
-## 3 分钟面试讲解稿
-
-“这个模块解决两个读多写少但性能目标很高的问题：分类树要求 10ms 内返回，报表聚合又不能拖垮交易库。
-
-分类树方面，MySQL 是事实源。最直观的递归查询会对每个父节点查一次数据库，形成 N+1，所以真实回源时我一次查出全部启用节点，在内存里用 parentId 分组，O(n) 构建树。构建结果序列化成 JSON 放在 `category:tree`，请求只需要一次 Redis GET。这里选择 String 而不是 Hash，是因为运营菜单每次读取的就是整棵树；如果以后树非常大或局部读取很多，再按一级节点拆 key 或改成 Hash。
-
-缓存一致性采用 Cache Aside。分类修改时先删缓存，事务提交后再次删除并发失效通知，再做一次延迟双删，尽量覆盖旧读回填窗口。它是最终一致方案，不假装提供强一致。缓存穿透通过缓存空数组处理，击穿通过短期互斥锁处理，雪崩通过随机 TTL 处理；Redis 故障时一次查询全表在内存组树，保证功能可用。
-
-报表方面，我没有让每个请求实时做 COUNT 和 GROUP BY，而是每小时预计算当天上传量、审核通过量、分类分布，分别放入 Hash 和 ZSet，查询退化成两次 Redis 读取。代价是数据最多延迟约一小时，这是运营报表通常可以接受的。我还会重算昨天的数据来吸收迟到审核，任务失败下一小时幂等重算，并通过 calculatedAt 监控新鲜度。真正的权衡点是：分类缓存用失效换低延迟，报表用可控的数据新鲜度换数据库稳定性；所有缓存都可丢，最终仍能从 MySQL 恢复。”
