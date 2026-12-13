@@ -1,8 +1,4 @@
-<!--
-  单文件工作台：#upload 为分片上传，#tasks 为任务追踪，#overview 为实时概览，#categories 为分类管理。
-  上传和任务流转、分类写操作为前端 mock；统计/分类初始数据优先请求后端，失败自动降级。
-  // TODO: 接真实接口：替换 tick() 上传模拟、任务推进以及分类增删改函数。
--->
+<!-- 上传与任务状态接入后端；分类增删改仍在本页演示。 -->
 <!doctype html>
 <html lang="zh-CN">
 <head>
@@ -27,56 +23,250 @@ header{display:flex;align-items:center;justify-content:space-between;padding:22p
 </head>
 <body><div class="shell">
 <header><div class="brand"><span class="logo"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span><span>短视频内容管理中台<small>VIDEO OPERATIONS</small></span></div><div id="service" class="service loading" role="status" aria-live="polite"><span class="dot"></span><span>正在连接服务…</span></div></header>
-<section class="welcome"><div><h1>内容工作台</h1><p>上传、处理并管理视频内容，所有演示操作都可在本页完成。</p></div><span id="today" class="today"></span></section>
-<div id="demo" class="demo-note" aria-live="polite">后端接口暂不可用，已自动切换为演示数据；所有前端功能仍可完整体验。</div>
+<section class="welcome"><div><h1>内容工作台</h1><p>上传、处理并管理视频内容，分片直接上传到服务端，并查看后台处理状态。</p></div><span id="today" class="today"></span></section>
+<div id="demo" class="demo-note" aria-live="polite">后端接口暂不可用，已自动切换为演示数据；仅分类或统计使用演示数据；实际上传仍需后端在线。</div>
 <main class="workspace"><div class="main">
-<section id="upload" class="card panel"><div class="head"><div><h2>视频上传</h2><p>5MB 固定分片 · 支持暂停续传 · 最大 10GB</p></div><span class="chip">模拟分片上传</span></div><div class="upload-grid"><div id="drop" class="drop" tabindex="0" role="button" aria-label="选择或拖入视频文件"><div><div class="drop-icon">⇧</div><strong>拖拽视频文件到这里</strong><span>MP4、MOV、WebM 等视频格式</span><button id="choose" class="choose" type="button" aria-label="从本地选择视频">选择本地视频</button><input id="file" type="file" accept="video/*"></div></div><div id="detail" class="detail" aria-live="polite"></div></div></section>
-<section id="tasks" class="card panel"><div class="head"><div><h2>任务状态追踪</h2><p>自动流转，也可手动推进或模拟失败。</p></div><span id="task-count" class="chip">0 个任务</span></div><div id="task-table" class="table-wrap" aria-live="polite"></div></section>
+<section id="upload" class="card panel"><div class="head"><div><h2>视频上传</h2><p>服务端指定分片大小 · 支持暂停续传 · 最大 10 GiB</p></div><span class="chip">真实分片上传</span></div><div class="upload-grid"><div id="drop" class="drop" tabindex="0" role="button" aria-label="选择或拖入视频文件"><div><div class="drop-icon">⇧</div><strong>拖拽视频文件到这里</strong><span>MP4、MOV、WebM 等视频格式</span><button id="choose" class="choose" type="button" aria-label="从本地选择视频">选择本地视频</button><input id="file" type="file" accept="video/*"></div></div><div id="detail" class="detail" aria-live="polite"></div></div></section>
+<section id="tasks" class="card panel"><div class="head"><div><h2>任务状态追踪</h2><p>查询后端处理状态，每 3 秒自动刷新。</p></div><span id="task-count" class="chip">0 个任务</span></div><form id="task-search" class="actions"><label for="video-id">视频 ID</label><input id="video-id" class="text" style="max-width:180px" inputmode="numeric" pattern="[0-9]{1,19}" required placeholder="输入数字 videoId"><button class="btn primary" aria-label="查询视频任务">查询</button></form><div id="task-table" class="table-wrap" aria-live="polite"></div></section>
 </div><aside class="side">
-<section id="overview" class="card panel"><div class="head"><div><h2>数据概览</h2><p>接口基线 + 本次会话实时变化</p></div></div><div id="metrics" class="metrics"></div><div id="chart" class="chart" aria-label="分类分布条形图"></div></section>
-<section id="categories" class="card panel"><div class="head"><div><h2>分类管理</h2><p>支持两级分类增删改</p></div></div><form id="cat-form" class="cat-form"><input id="cat-name" class="text" maxlength="20" placeholder="新分类名称" aria-label="新分类名称" required><select id="cat-parent" aria-label="上级分类"></select><button class="btn primary" aria-label="新增分类">新增</button></form><ul id="tree" class="tree" aria-live="polite"></ul></section>
+<section id="overview" class="card panel"><div class="head"><div><h2>数据概览</h2><p>读取服务端统计快照</p></div></div><div id="metrics" class="metrics"></div><div id="chart" class="chart" aria-label="分类分布条形图"></div></section>
+<section id="categories" class="card panel"><div class="head"><div><h2>分类管理</h2><p>两级分类增删改仅在当前页面演示</p></div></div><form id="cat-form" class="cat-form"><input id="cat-name" class="text" maxlength="20" placeholder="新分类名称" aria-label="新分类名称" required><select id="cat-parent" aria-label="上级分类"></select><button class="btn primary" aria-label="新增分类">新增</button></form><ul id="tree" class="tree" aria-live="polite"></ul></section>
 </aside></main></div>
 <script>
 'use strict';
-const MB=1048576,GB=1024*MB,CHUNK=5*MB,MAX=10*GB,EXT=['mp4','mov','m4v','webm','avi','mkv','flv','wmv','mpeg','mpg'];
-const LABEL={ready:'等待上传',uploading:'上传中',paused:'已暂停',merging:'合并中',transcoding:'转码中',auditing:'审核中',completed:'已完成',failed:'失败',cancelled:'已取消'},PROGRESS={merging:70,transcoding:82,auditing:94,completed:100,failed:0,cancelled:0};
+const MB=1048576,MAX=10*1024*MB,EXT=['mp4','mov','m4v','webm','avi','mkv','flv','wmv','mpeg','mpg'];
+const LABEL={ready:'等待上传',invalid:'校验失败',hashing:'计算文件 MD5',initializing:'核对服务端分片',uploading:'上传中',pausing:'正在暂停',paused:'已暂停',merging:'正在合并',submitted:'上传完成',interrupted:'上传中断'};
 const MOCK=[{id:1,parentId:0,name:'影视',level:1,children:[{id:11,parentId:1,name:'电影解说',level:2,children:[]},{id:12,parentId:1,name:'剧集片段',level:2,children:[]}]},{id:2,parentId:0,name:'生活',level:1,children:[{id:21,parentId:2,name:'美食',level:2,children:[]},{id:22,parentId:2,name:'旅行',level:2,children:[]}]},{id:3,parentId:0,name:'科技',level:1,children:[{id:31,parentId:3,name:'数码',level:2,children:[]},{id:32,parentId:3,name:'人工智能',level:2,children:[]}]}];
-const fresh=()=>({file:null,error:'',status:'idle',categoryId:'',bytes:0,chunks:0,done:0,speed:0,start:0,elapsed:0,videoId:'',taskId:''});
-const state={service:{mode:'loading',text:'正在连接服务…'},stats:{uploaded:0,approved:0,distribution:[]},categories:[],expanded:new Set(),tasks:[],upload:fresh(),nextId:100,timer:null,last:performance.now()};
+const fresh=()=>({file:null,error:'',status:'idle',bytes:0,chunks:0,done:0,speed:0,elapsed:0,hashProgress:0,videoId:'',uploadId:'',md5:'',busy:false,stop:false});
+const state={service:{mode:'loading',text:'正在连接服务…'},stats:{uploaded:0,approved:0,distribution:[]},categories:[],expanded:new Set(),tasks:[],upload:fresh(),nextId:100,timer:null};
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c])),clone=v=>JSON.parse(JSON.stringify(v)),clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 function bytes(n){if(!n)return'0 B';let u=['B','KB','MB','GB','TB'],i=Math.min(Math.floor(Math.log(n)/Math.log(1024)),4);return`${(n/1024**i).toFixed(i>1?1:0)} ${u[i]}`}
 function duration(ms){let s=Math.max(0,Math.floor(ms/1000)),m=Math.floor(s/60);return m?`${m}分${String(s%60).padStart(2,'0')}秒`:`${s}秒`}
-const id=p=>`${p}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2,7).toUpperCase()}`;
 function flat(nodes=state.categories,d=0){return nodes.flatMap(n=>[{...n,depth:d},...flat(n.children||[],d+1)])}
 function find(cid,nodes=state.categories){for(const n of nodes){if(String(n.id)===String(cid))return n;let f=find(cid,n.children||[]);if(f)return f}return null}
-function root(cid){return state.categories.find(n=>String(n.id)===String(cid)||find(cid,n.children||[]))}
 function renderService(){let e=$('#service');e.className=`service ${state.service.mode}`;e.innerHTML=`<span class="dot"></span><span>${esc(state.service.text)}</span>`;$('#demo').classList.toggle('show',state.service.mode==='demo')}
 function renderOverview(){let cards=[['视频上传量',state.stats.uploaded,'今日累计上传'],['审核通过量',state.stats.approved,'今日累计通过'],['分类数量',flat().length,'当前全部分类']];$('#metrics').innerHTML=cards.map(x=>`<div class="metric"><label>${x[0]}</label><div class="value">${Number(x[1]).toLocaleString('zh-CN')}</div><small>${x[2]}</small></div>`).join('');let rows=state.stats.distribution.length?state.stats.distribution:state.categories.map(n=>({categoryName:n.name,count:0}));rows=[...rows].sort((a,b)=>b.count-a.count).slice(0,5);let max=Math.max(1,...rows.map(r=>+r.count||0));$('#chart').innerHTML='<label class="meta">分类内容分布</label>'+rows.map(r=>`<div class="bar-row"><span class="bar-name">${esc(r.categoryName)}</span><div class="bar-track"><div class="bar" style="width:${r.count?Math.max(6,r.count/max*100):0}%"></div></div><span class="bar-count">${+r.count||0}</span></div>`).join('')}
-function options(selected=''){return flat().map(n=>`<option value="${n.id}" ${String(n.id)===String(selected)?'selected':''}>${'　'.repeat(n.depth)}${esc(n.name)}</option>`).join('')}
-function uploadNotice(u){if(u.status==='ready')return`已计算为 ${u.chunks} 个分片，选择分类后开始。`;if(u.status==='uploading')return`正在上传第 ${Math.min(u.done+1,u.chunks)} 个分片。`;if(u.status==='paused')return`断点已保留：前 ${u.done} 个分片完成，继续后从下一片恢复。`;if(u.status==='merging')return`分片上传完成，正在合并… videoId：${esc(u.videoId)}`;if(u.status==='transcoding')return`合并完成，已进入转码队列。videoId：${esc(u.videoId)}`;if(u.status==='completed')return`处理链路已完成。videoId：${esc(u.videoId)}`;if(u.status==='cancelled')return'上传已取消，可重新选择。';return'文件已就绪。'}
-function renderUpload(){let u=state.upload;if(!u.file){$('#detail').innerHTML='<div class="empty">选择视频后显示校验结果与上传进度</div>';return}let f=u.file,p=f.size?clamp(u.bytes/f.size*100,0,100):0,elapsed=u.status==='paused'?u.elapsed:(u.start?u.elapsed+performance.now()-u.start:0),remain=u.speed?(f.size-u.bytes)/u.speed*1000:0,ready=u.status==='ready',active=['uploading','paused','merging','transcoding'].includes(u.status);$('#detail').innerHTML=`<div class="file-row"><span class="file-icon">VIDEO</span><div class="file-copy"><div class="file-name" title="${esc(f.name)}">${esc(f.name)}</div><div class="meta">${bytes(f.size)} · ${esc(f.type||'未知格式')} · <span class="${u.error?'invalid':'valid'}">${u.error?'校验失败':'格式有效'}</span></div></div></div><div class="field"><label>内容分类</label><select id="upload-cat" ${ready?'':'disabled'}><option value="">请选择分类</option>${options(u.categoryId)}</select></div><div class="progress-head"><span>${LABEL[u.status]||'准备中'}</span><b>${p.toFixed(1)}%</b></div><div class="track" role="progressbar" aria-label="上传进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.toFixed(0)}"><div class="fill" style="width:${p}%"></div></div><div class="upload-stats"><span>分片 ${u.done}/${u.chunks}</span><span>速率 ${bytes(u.speed)}/s</span><span>剩余 ${remain?duration(remain):'—'}</span><span>耗时 ${duration(elapsed)}</span></div><div class="notice ${u.error?'bad':['transcoding','completed'].includes(u.status)?'ok':''}">${u.error?esc(u.error):uploadNotice(u)}</div><div class="actions"><button class="btn primary" data-up="start" ${ready&&!u.error?'':'disabled'} aria-label="开始上传">开始上传</button><button class="btn" data-up="pause" ${u.status==='uploading'?'':'disabled'} aria-label="暂停上传">暂停</button><button class="btn" data-up="resume" ${u.status==='paused'?'':'disabled'} aria-label="继续上传">继续</button><button class="btn danger" data-up="cancel" ${active?'':'disabled'} aria-label="取消上传">取消</button><button class="btn" data-up="clear" aria-label="重新选择文件">重新选择</button></div>`}
-function taskProgress(t){return['uploading','paused'].includes(t.status)?t.uploadProgress:(PROGRESS[t.status]??0)}
-function renderTasks(){$('#task-count').textContent=`${state.tasks.length} 个任务`;if(!state.tasks.length){$('#task-table').innerHTML='<div class="table-empty">上传视频后，处理任务会出现在这里</div>';return}let rows=state.tasks.map(t=>{let p=taskProgress(t),terminal=['completed','failed','cancelled'].includes(t.status);return`<tr><td><strong title="${esc(t.fileName)}">${esc(t.fileName)}</strong><small>${esc(t.videoId)}</small></td><td><span class="badge ${t.status}">${LABEL[t.status]}</span></td><td><div class="mini" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(p)}"><span style="width:${p}%"></span></div><small>${Math.round(p)}%</small></td><td>${esc(t.categoryName)}</td><td>${duration((t.finished||performance.now())-t.created)}</td><td><div class="row-actions">${t.status==='failed'?`<button class="btn tiny primary" data-task="retry" data-id="${t.id}" aria-label="重试任务">重试</button>`:''}${!terminal&&t.status!=='paused'?`<button class="btn tiny" data-task="advance" data-id="${t.id}" aria-label="推进状态">推进</button><button class="btn tiny danger" data-task="fail" data-id="${t.id}" aria-label="模拟失败">失败</button>`:''}</div></td></tr>`}).join('');$('#task-table').innerHTML=`<table><thead><tr><th>视频 / ID</th><th>状态</th><th>进度</th><th>分类</th><th>耗时</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>`}
+function renderUpload(){
+    const u=state.upload;
+    if(!u.file){$('#detail').innerHTML='<div class="empty">选择视频后显示校验结果与上传进度</div>';return;}
+    const p=u.file.size?Math.round(clamp(u.bytes/u.file.size*100,0,100)):0;
+    const message=u.error || ({hashing:'正在计算文件指纹：'+u.hashProgress+'%',pausing:'当前分片结束后暂停。',paused:'已确认分片保留在服务端。',submitted:'视频 ID：'+u.videoId+'；请在下方查看任务。',ready:'开始后按服务端指定的大小分片。'})[u.status] || '';
+    $('#choose').disabled=u.busy;
+    $('#detail').innerHTML=
+        `<div class="file-row"><span class="file-icon">VIDEO</span><div class="file-copy"><div class="file-name" title="${esc(u.file.name)}">${esc(u.file.name)}</div><div class="meta">${bytes(u.file.size)} · ${esc(u.file.type||"未知格式")} · ${u.status==="invalid"?"校验失败":"校验通过"}</div></div></div>
+        <div class="progress-head"><span>${LABEL[u.status]}</span><b>${p}%</b></div>
+        <div class="track" role="progressbar" aria-label="服务端确认的上传进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}"><div class="fill" style="width:${p}%"></div></div>
+        <div class="upload-stats"><span>已确认分片 ${u.done}/${u.chunks||"—"}</span><span>速率 ${u.speed?bytes(u.speed)+"/s":"—"}</span><span>预计剩余 ${u.speed?duration((u.file.size-u.bytes)/u.speed*1000):"—"}</span></div>
+        ${message?`<div class="notice ${u.error?"bad":""}">${esc(message)}</div>`:""}
+        <div class="actions"><button class="btn primary" data-up="start" ${!u.busy&&u.status==="ready"?"":"disabled"} aria-label="开始上传">开始上传</button>
+        <button class="btn" data-up="pause" ${u.status==="uploading"?"":"disabled"} aria-label="暂停上传">暂停</button>
+        <button class="btn" data-up="resume" ${!u.busy&&["paused","interrupted"].includes(u.status)?"":"disabled"} aria-label="继续上传">继续</button>
+        <button class="btn" data-up="clear" ${u.busy?"disabled":""} aria-label="重新选择文件">重新选择</button></div>`;
+}
+function renderTasks(){
+    $("#task-count").textContent=`${state.tasks.length} 个任务`;
+    const rows=state.tasks.map(t=>`<tr><td><strong>${esc(t.fileName||"视频任务")}</strong><small>${esc(t.videoId)}</small></td>
+    <td><span class="badge ${t.status==="COMPLETED"?"completed":t.status==="FAILED"?"failed":""}">${esc(TASK_STATES[t.status]||t.status||(t.pollError?"查询失败":"查询中"))}</span></td>
+    <td>${esc(t.updatedAt?.replace("T"," ").slice(0,19)||"—")}</td><td>${esc(t.retryCount??"—")}</td>
+    <td>${esc(t.pollError||t.lastError||"—")}</td><td><button class="btn tiny" data-task="${esc(t.videoId)}" aria-label="刷新任务 ${esc(t.videoId)}">刷新</button></td></tr>`).join("");
+    $("#task-table").innerHTML=rows?`<table><thead><tr><th>视频 / ID</th><th>处理状态</th><th>最近更新</th><th>重试次数</th><th>错误</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>`:'<div class="table-empty">上传后自动查询，也可输入已有视频 ID。</div>';
+}
 function renderTree(){function html(nodes){return nodes.map(n=>{let kids=n.children?.length,open=state.expanded.has(String(n.id));return`<li><div class="tree-row"><button class="toggle ${kids?'':'hide'}" data-cat="toggle" data-id="${n.id}" aria-label="${open?'收起':'展开'}分类">${open?'▼':'▶'}</button><span class="node">${esc(n.name)}</span><span class="level">${n.level}级</span><button class="icon" data-cat="rename" data-id="${n.id}" aria-label="重命名">✎</button><button class="icon del" data-cat="delete" data-id="${n.id}" aria-label="删除">×</button></div>${kids&&open?`<ul>${html(n.children)}</ul>`:''}</li>`}).join('')}$('#tree').innerHTML=html(state.categories)||'<li class="table-empty">暂无分类</li>';$('#cat-parent').innerHTML='<option value="">作为一级分类</option>'+state.categories.map(n=>`<option value="${n.id}">作为“${esc(n.name)}”的二级分类</option>`).join('')}
 function renderAll(){renderService();renderOverview();renderUpload();renderTasks();renderTree()}
 function validate(f){if(!f)return'未选择文件';if(f.size>MAX)return`文件 ${bytes(f.size)}，超过 10GB 上限。`;if(!f.size)return'不能上传空文件。';let x=f.name.split('.').pop().toLowerCase();if(!f.type.startsWith('video/')&&!EXT.includes(x))return'格式无效，请选择视频文件。';return''}
-function selectFile(f){let error=validate(f);state.upload={...fresh(),file:f,error,status:error?'invalid':'ready',chunks:f?Math.ceil(f.size/CHUNK):0};renderUpload()}
-function startUpload(){let u=state.upload,c=find(u.categoryId);if(!c){u.error='请先选择内容分类。';renderUpload();return}u.error='';u.status='uploading';u.start=performance.now();u.videoId=id('VID');u.taskId=id('TASK');state.tasks.unshift({id:u.taskId,videoId:u.videoId,fileName:u.file.name,categoryId:c.id,categoryName:c.name,status:'uploading',uploadProgress:0,created:performance.now(),updated:performance.now(),finished:0,counted:false});renderUpload();renderTasks()}
-function pause(){let u=state.upload;if(u.status!=='uploading')return;u.elapsed+=performance.now()-u.start;u.start=0;u.status='paused';let t=state.tasks.find(x=>x.id===u.taskId);if(t)t.status='paused';renderUpload();renderTasks()}
-function resume(){let u=state.upload;if(u.status!=='paused')return;u.status='uploading';u.start=performance.now();let t=state.tasks.find(x=>x.id===u.taskId);if(t){t.status='uploading';t.updated=performance.now()}renderUpload();renderTasks()}
-function cancel(){if(!confirm('确定取消上传并清理模拟分片吗？'))return;let u=state.upload;u.status='cancelled';u.speed=0;let t=state.tasks.find(x=>x.id===u.taskId);if(t){t.status='cancelled';t.finished=performance.now()}renderUpload();renderTasks()}
-function finishUpload(now){let u=state.upload;u.bytes=u.file.size;u.done=u.chunks;u.speed=0;u.status='merging';state.stats.uploaded++;let t=state.tasks.find(x=>x.id===u.taskId);if(t){t.status='merging';t.uploadProgress=100;t.updated=now}let r=root(u.categoryId),row=state.stats.distribution.find(x=>String(x.categoryId)===String(r?.id)||x.categoryName===r?.name);if(r){if(!row){row={categoryId:r.id,categoryName:r.name,count:0};state.stats.distribution.push(row)}row.count++}}
-function advance(t,now=performance.now()){if(!t||['uploading','paused','completed','failed','cancelled'].includes(t.status))return;let next={merging:'transcoding',transcoding:'auditing',auditing:'completed'}[t.status];if(!next)return;t.status=next;t.updated=now;if(next==='transcoding'&&t.id===state.upload.taskId)state.upload.status='transcoding';if(next==='completed'){t.finished=now;if(!t.counted){state.stats.approved++;t.counted=true}if(t.id===state.upload.taskId)state.upload.status='completed'}}
-function fail(t){if(!t||['completed','failed','cancelled'].includes(t.status))return;t.retry=['uploading','paused'].includes(t.status)?'transcoding':t.status;t.status='failed';t.finished=performance.now();renderAll()}
-function retry(t){/* TODO: 接真实接口 POST /api/video/task/{id}/retry */if(!t)return;t.status=t.retry||'transcoding';t.updated=performance.now();t.finished=0;renderAll()}
-function tick(now){let dt=Math.min(1000,now-state.last);state.last=now;let u=state.upload;if(u.status==='uploading'&&u.file){let seconds=clamp(u.file.size/(50*MB),7,14);u.speed=u.file.size/seconds;u.bytes=Math.min(u.file.size,u.bytes+u.speed*dt/1000);u.done=Math.min(u.chunks,Math.floor(u.bytes/CHUNK));let t=state.tasks.find(x=>x.id===u.taskId);if(t)t.uploadProgress=u.bytes/u.file.size*100;if(u.bytes>=u.file.size)finishUpload(now)}state.tasks.forEach(t=>{if(t.status==='merging'&&now-t.updated>1800)advance(t,now);else if(t.status==='transcoding'&&now-t.updated>2800)advance(t,now);else if(t.status==='auditing'&&now-t.updated>2600)advance(t,now)});renderOverview();renderUpload();renderTasks()}
-function startTimer(){if(state.timer||document.hidden)return;state.last=performance.now();state.timer=setInterval(()=>tick(performance.now()),250)}function stopTimer(){clearInterval(state.timer);state.timer=null}
+
+/* Incremental MD5 for the upload API's existing contract, not for security.
+   Input is read a slice at a time; the whole video is never buffered. */
+class Md5 {
+    constructor() {
+        this.words = new Int32Array(16);
+        this.tail = new Uint8Array(64);
+        this.used = 0;
+        this.length = 0;
+        this.h = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476];
+    }
+    static shifts = [[7,12,17,22],[5,9,14,20],[4,11,16,23],[6,10,15,21]];
+    static constants = Int32Array.from({length:64}, (_,i) => Math.floor(Math.abs(Math.sin(i+1))*2**32));
+    block(view, offset) {
+        for(let i=0;i<16;i++) this.words[i]=view.getInt32(offset+i*4,true);
+        let [a,b,c,d]=this.h;
+        for(let i=0;i<64;i++){
+            let f,g,round=i>>>4;
+            if(round===0){f=(b&c)|(~b&d);g=i;}
+            else if(round===1){f=(d&b)|(~d&c);g=(5*i+1)&15;}
+            else if(round===2){f=b^c^d;g=(3*i+5)&15;}
+            else {f=c^(b|~d);g=(7*i)&15;}
+            const s=Md5.shifts[round][i&3], v=(a+f+Md5.constants[i]+this.words[g])|0;
+            a=d; d=c; c=b; b=(b+((v<<s)|(v>>>(32-s))))|0;
+        }
+        this.h=[(this.h[0]+a)|0,(this.h[1]+b)|0,(this.h[2]+c)|0,(this.h[3]+d)|0];
+    }
+    update(input) {
+        this.length+=input.length;
+        let i=0;
+        if(this.used){
+            i=Math.min(64-this.used,input.length);
+            this.tail.set(input.subarray(0,i),this.used);
+            this.used+=i;
+            if(this.used<64)return;
+            this.block(new DataView(this.tail.buffer),0);
+        }
+        const view=new DataView(input.buffer,input.byteOffset,input.byteLength);
+        for(;i+64<=input.length;i+=64)this.block(view,i);
+        this.used=input.length-i;
+        this.tail.set(input.subarray(i),0);
+    }
+    hex() {
+        const bits=this.length*8, padding=new Uint8Array(this.used<56?64-this.used:128-this.used);
+        padding[0]=128;
+        const view=new DataView(padding.buffer);
+        view.setUint32(padding.length-8,bits>>>0,true);
+        view.setUint32(padding.length-4,Math.floor(bits/2**32),true);
+        this.update(padding);
+        return this.h.flatMap(x=>[0,8,16,24].map(shift=>((x>>>shift)&255).toString(16).padStart(2,'0'))).join('');
+    }
+}
+function selectFile(file) {
+    if(state.upload.busy || !file)return;
+    const error=validate(file);
+    state.upload={...fresh(),file,error,status:error?'invalid':'ready'};
+    renderUpload();
+}
+const json = (body) => ({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+function pauseUpload() {
+    const u=state.upload;
+    if(u.status!=='uploading')return;
+    u.stop=true;
+    u.status='pausing';
+    renderUpload();
+}
+async function runUpload() {
+    const u=state.upload;
+    if(!u.file || u.busy || !['ready','paused','interrupted'].includes(u.status))return;
+    u.busy=true; u.stop=false; u.error=''; u.speed=0;
+    const started=performance.now();
+    try {
+        if(!u.md5){
+            u.status='hashing';
+            const hash=new Md5();
+            for(let i=0;i<u.file.size;i+=MB){
+                hash.update(new Uint8Array(await u.file.slice(i,i+MB).arrayBuffer()));
+                u.hashProgress=Math.round(Math.min(1,(i+MB)/u.file.size)*100);
+                renderUpload();
+                await new Promise(resolve=>setTimeout(resolve,0));
+            }
+            u.md5=hash.hex();
+        }
+        u.status='initializing';
+        renderUpload();
+        const info=await api('/api/upload/init',json({fileName:u.file.name,fileMd5:u.md5,fileSize:u.file.size,contentType:u.file.type || 'application/octet-stream'}));
+        u.uploadId=info.uploadId;
+        u.chunks=info.totalParts;
+        if(!Number.isSafeInteger(info.chunkSize)||info.chunkSize<1||u.chunks!==Math.ceil(u.file.size/info.chunkSize))throw Error('服务端返回的分片参数无效');
+        const status=await api('/api/upload/status/'+encodeURIComponent(u.uploadId));
+        u.done=0; u.bytes=0;
+        // A completed task may have already cleaned up temporary parts.
+        if(status.status==='COMPLETED') {
+            u.done=u.chunks; u.bytes=u.file.size;
+        } else if(status.status!=='MERGING') {
+            if(status.status!=='UPLOADING')throw Error('上传任务状态：'+status.status);
+            const confirmed=new Map(status.uploadedParts.map(part=>[part.partNumber,part]));
+            u.status='uploading';
+            renderUpload();
+            for(let n=1;n<=u.chunks&&!u.stop;n++){
+                const part=u.file.slice((n-1)*info.chunkSize,n*info.chunkSize);
+                const begin=performance.now();
+                const hash=new Md5();
+                hash.update(new Uint8Array(await part.arrayBuffer()));
+                if(u.stop)break;
+                const digest=hash.hex(), existing=confirmed.get(n);
+                if(!existing || existing.size!==part.size || existing.md5?.toLowerCase()!==digest){
+                    const form=new FormData();
+                    form.append('uploadId',u.uploadId);
+                    form.append('partNumber',String(n));
+                    form.append('chunkMd5',digest);
+                    form.append('file',part,'part-'+n+'.bin');
+                    await api('/api/upload/part',{method:'POST',body:form},120000);
+                    u.speed=part.size/Math.max(.001,(performance.now()-begin)/1000);
+                }
+                u.done++; u.bytes+=part.size;
+                renderUpload();
+            }
+            if(u.stop){u.status='paused';return;}
+        } else {
+            throw Error('服务端仍在合并，请稍后继续以获取结果');
+        }
+        u.status='merging'; u.speed=0;
+        renderUpload();
+        const result=await api('/api/upload/complete',json({uploadId:u.uploadId}),180000);
+        u.videoId=String(result.videoId);
+        u.bytes=u.file.size; u.done=u.chunks; u.status='submitted';
+        trackVideo(u.videoId,u.file.name);
+        void refreshStats();
+    } catch(error){
+        u.error=error.message;
+        u.status='interrupted';
+    } finally {
+        u.speed=0; u.busy=false; u.elapsed+=performance.now()-started;
+        renderUpload();
+    }
+}
+const TASK_STATES={
+    PENDING_TRANSCODE:'等待转码',TRANSCODING:'转码中',
+    PENDING_AUDIT:'等待审核',AUDITING:'审核中',COMPLETED:'已完成',FAILED:'失败'
+};
+function trackVideo(videoId,fileName='') {
+    let task=state.tasks.find(t=>t.videoId===videoId);
+    if(!task){
+        task={videoId,fileName,status:'',pollError:'',loading:false};
+        state.tasks.unshift(task);
+    } else if(fileName)task.fileName=fileName;
+    renderTasks();
+    void pollTask(task);
+}
+async function pollTask(task) {
+    if(!task || task.loading)return;
+    task.loading=true;
+    try{
+        const old=task.status;
+        Object.assign(task,await api('/api/video/task/status/'+encodeURIComponent(task.videoId)),{videoId:task.videoId});
+        task.pollError='';
+        if(task.status==='COMPLETED'&&old!==task.status)void refreshStats();
+    } catch(error){
+        task.pollError=error.message;
+    } finally {
+        task.loading=false;
+        renderTasks();
+    }
+}
+function tick(){
+    if(document.hidden)return;
+    state.tasks.filter(t=>!['COMPLETED','FAILED'].includes(t.status)).forEach(t=>void pollTask(t));
+}
+function startTimer(){if(!state.timer&&!document.hidden){tick();state.timer=setInterval(tick,3000);}}
+function stopTimer(){clearInterval(state.timer);state.timer=null;}
+
 function addCategory(name,pid){/* TODO: 接真实接口 POST /api/category */name=name.trim();if(!name)return;let list=pid?(find(pid)?.children||[]):state.categories;if(list.some(n=>n.name===name)){alert('同级分类名称重复。');return}list.push({id:state.nextId++,parentId:pid?+pid:0,name,level:pid?2:1,children:[]});if(pid)state.expanded.add(String(pid));renderAll()}
 function rename(cid){/* TODO: 接真实接口 PUT /api/category/{id} */let n=find(cid),name=prompt('请输入新名称：',n?.name);if(!n||name===null||!name.trim())return;n.name=name.trim();state.tasks.filter(t=>String(t.categoryId)===String(cid)).forEach(t=>t.categoryName=n.name);renderAll()}
 function remove(cid){/* TODO: 接真实接口 DELETE /api/category/{id} */let n=find(cid);if(!n)return;if(!confirm(`确定删除“${n.name}”${n.children?.length?'及其子分类':''}吗？`))return;function del(nodes){let i=nodes.findIndex(x=>String(x.id)===String(cid));if(i>=0){nodes.splice(i,1);return true}return nodes.some(x=>del(x.children||[]))}del(state.categories);if(!find(state.upload.categoryId))state.upload.categoryId='';renderAll()}
 function normalize(nodes,pid=0,level=1){return(Array.isArray(nodes)?nodes:[]).map(n=>({id:n.id,parentId:n.parentId??pid,name:n.name,level:n.level??level,children:normalize(n.children||[],n.id,level+1)}))}
-async function api(url){let r=await fetch(url,{headers:{Accept:'application/json'}});if(!r.ok)throw Error(`HTTP ${r.status}`);let b=await r.json();if(b.code!==0)throw Error(b.message);return b.data}
+async function api(url,options={},timeout=15000){
+    const response=await fetch(url,{...options,cache:'no-store',headers:{Accept:'application/json',...options.headers},signal:AbortSignal.timeout(timeout)});
+    const body=await response.json().catch(()=>null);
+    if(!response.ok || body?.code!==0)throw Error(body?.message||('请求失败：HTTP '+response.status));
+    return body.data;
+}
+async function refreshStats(){
+    try{const d=await api('/api/stats/overview');state.stats={uploaded:+d.uploadedCount||0,approved:+d.approvedCount||0,distribution:d.categoryDistribution||[]};renderOverview();}
+    catch{/* Keep the last snapshot if refresh fails. */}
+}
 async function init(){let[s,c]=await Promise.allSettled([api('/api/stats/overview'),api('/api/category/tree')]),fallback=s.status==='rejected'||c.status==='rejected';if(s.status==='fulfilled'){let d=s.value||{};state.stats={uploaded:+d.uploadedCount||0,approved:+d.approvedCount||0,distribution:clone(d.categoryDistribution||[])}}else state.stats={uploaded:12,approved:9,distribution:[{categoryId:1,categoryName:'影视',count:5},{categoryId:2,categoryName:'生活',count:4},{categoryId:3,categoryName:'科技',count:3}]};state.categories=c.status==='fulfilled'&&c.value?.length?normalize(c.value):clone(MOCK);state.categories.forEach(n=>state.expanded.add(String(n.id)));state.nextId=Math.max(100,...flat().map(n=>+n.id||0))+1;state.service=fallback?{mode:'demo',text:'使用演示数据'}:{mode:'online',text:'服务连接正常'};renderAll()}
-function bind(){let drop=$('#drop'),file=$('#file');$('#choose').onclick=e=>{e.stopPropagation();file.click()};drop.onclick=e=>{if(!e.target.closest('button'))file.click()};drop.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();file.click()}};file.onchange=()=>selectFile(file.files[0]);['dragenter','dragover'].forEach(x=>drop.addEventListener(x,e=>{e.preventDefault();drop.classList.add('drag')}));['dragleave','drop'].forEach(x=>drop.addEventListener(x,e=>{e.preventDefault();drop.classList.remove('drag')}));drop.ondrop=e=>selectFile(e.dataTransfer.files[0]);$('#detail').onchange=e=>{if(e.target.id==='upload-cat'){state.upload.categoryId=e.target.value;state.upload.error='';renderUpload()}};$('#detail').onclick=e=>{let a=e.target.closest('[data-up]')?.dataset.up;if(a==='start')startUpload();if(a==='pause')pause();if(a==='resume')resume();if(a==='cancel')cancel();if(a==='clear'){state.upload=fresh();file.value='';renderUpload()}};$('#task-table').onclick=e=>{let b=e.target.closest('[data-task]');if(!b)return;let t=state.tasks.find(x=>x.id===b.dataset.id);if(b.dataset.task==='advance'){advance(t);renderAll()}if(b.dataset.task==='fail')fail(t);if(b.dataset.task==='retry')retry(t)};$('#cat-form').onsubmit=e=>{e.preventDefault();addCategory($('#cat-name').value,$('#cat-parent').value);e.target.reset()};$('#tree').onclick=e=>{let b=e.target.closest('[data-cat]');if(!b)return;let a=b.dataset.cat,c=b.dataset.id;if(a==='toggle'){state.expanded.has(String(c))?state.expanded.delete(String(c)):state.expanded.add(String(c));renderTree()}if(a==='rename')rename(c);if(a==='delete')remove(c)};document.addEventListener('visibilitychange',()=>document.hidden?stopTimer():(startTimer(),renderAll()))}
+function bind(){let drop=$('#drop'),file=$('#file');$('#choose').onclick=e=>{e.stopPropagation();file.click()};drop.onclick=e=>{if(!state.upload.busy&&e.target!==file&&!e.target.closest("button"))file.click()};drop.onkeydown=e=>{if(!state.upload.busy&&e.target===drop&&['Enter',' '].includes(e.key)){e.preventDefault();file.click()}};file.onchange=()=>selectFile(file.files[0]);['dragenter','dragover'].forEach(x=>drop.addEventListener(x,e=>{e.preventDefault();drop.classList.add('drag')}));['dragleave','drop'].forEach(x=>drop.addEventListener(x,e=>{e.preventDefault();drop.classList.remove('drag')}));drop.ondrop=e=>selectFile(e.dataTransfer.files[0]);$("#detail").onclick=e=>{const action=e.target.closest("[data-up]")?.dataset.up;
+    if(action==="start"||action==="resume")void runUpload();
+    if(action==="pause")pauseUpload();
+    if(action==="clear"&&!state.upload.busy){file.value="";file.click();}
+};
+$("#task-search").onsubmit=e=>{e.preventDefault();const value=$("#video-id").value.trim().replace(/^0+(?=\d)/,"");if(/^[1-9]\d{0,18}$/.test(value))trackVideo(value);};
+$("#task-table").onclick=e=>{const id=e.target.closest("[data-task]")?.dataset.task;if(id)void pollTask(state.tasks.find(t=>t.videoId===id));};$('#cat-form').onsubmit=e=>{e.preventDefault();addCategory($('#cat-name').value,$('#cat-parent').value);e.target.reset()};$('#tree').onclick=e=>{let b=e.target.closest('[data-cat]');if(!b)return;let a=b.dataset.cat,c=b.dataset.id;if(a==='toggle'){state.expanded.has(String(c))?state.expanded.delete(String(c)):state.expanded.add(String(c));renderTree()}if(a==='rename')rename(c);if(a==='delete')remove(c)};document.addEventListener('visibilitychange',()=>document.hidden?stopTimer():(startTimer(),renderAll()))}
 $('#today').textContent=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'long',day:'numeric',weekday:'long'}).format(new Date());bind();renderAll();init();startTimer();
 </script></body></html>
